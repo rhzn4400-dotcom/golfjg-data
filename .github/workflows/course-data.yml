@@ -54,7 +54,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           DATA_REPO: ${{ github.repository }}
-        run: scripts/publish-course-data.sh
+        run: bash scripts/publish-course-data.sh
 
       - uses: actions/upload-artifact@v4
         if: always()
