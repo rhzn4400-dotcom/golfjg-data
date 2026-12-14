@@ -1,0 +1,64 @@
+# 매주 골프장 자료를 새로 만들어 이 저장소의 Releases 에 올립니다. 앱은 releases/latest/download/ 에서 받습니다.
+# 이 저장소 안에서 올리므로 따로 토큰이 필요 없습니다 (GITHUB_TOKEN).
+# DATA_GO_KR_KEY (공공데이터포털 인증키) Secret 은 있으면 쓰고, 없으면 문체부 목록 + OpenStreetMap +
+# 지난번 자료를 이어 붙여 만듭니다 (골프장 수가 줄지 않게).
+name: 골프장 자료 갱신
+
+on:
+  schedule:
+    - cron: "0 20 * * 0"   # 매주 월요일 05:00 KST
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: course-data
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: 준비
+        working-directory: tools/courses
+        run: |
+          npm ci --no-audit --no-fund
+          mkdir -p ../../app/src/main/assets
+
+      - name: 자료 받기 · 만들기
+        working-directory: tools/courses
+        env:
+          DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
+        run: |
+          if [ -z "$DATA_GO_KR_KEY" ]; then echo "::notice::인증키 없음 — 문체부 목록 · OpenStreetMap · 지난 자료로 만듭니다"; fi
+          node build-courses.mjs --refresh
+          cat dist/manifest.json
+
+      # 골프장 수가 갑자기 크게 줄면(API·OpenStreetMap 장애 등) 올리지 않음 → 앱은 지난 자료를 그대로 씀
+      - name: 개수 확인
+        run: |
+          count=$(grep -o '"courseCount": *[0-9]*' tools/courses/dist/manifest.json | grep -o '[0-9]*$')
+          located=$(grep -o '"locatedCount": *[0-9]*' tools/courses/dist/manifest.json | grep -o '[0-9]*$')
+          echo "골프장 $count 곳 · 위치 있는 곳 $located"
+          if [ "$count" -lt 450 ] || [ "$located" -lt 350 ]; then echo "::error::개수가 너무 적습니다 — 올리지 않음"; exit 1; fi
+
+      - name: 릴리스 올리기
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DATA_REPO: ${{ github.repository }}
+        run: scripts/publish-course-data.sh
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: course-data
+          path: tools/courses/dist/
+          retention-days: 14

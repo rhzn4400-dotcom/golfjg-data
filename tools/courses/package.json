@@ -1,0 +1,13 @@
+{
+  "name": "golfjg-course-data",
+  "private": true,
+  "type": "module",
+  "description": "GolfJG 골프장 자료 만들기 (공공데이터포털 + OpenStreetMap)",
+  "scripts": {
+    "build": "node build-courses.mjs",
+    "refresh": "node build-courses.mjs --refresh"
+  },
+  "dependencies": {
+    "proj4": "2.12.1"
+  }
+}
