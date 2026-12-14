@@ -322,7 +322,8 @@ async function main() {
   for (const e of osmCourses.elements) {
     const name = e.tags?.['name:ko'] || e.tags?.name
     if (!name || !e.center || name === '골프장' || NOT_COURSE.test(name)) continue
-    osm.push({ id: `${e.type}/${e.id}`, name: name.trim(), center: e.center, holes: [] })
+    const t = e.tags ?? {}
+    osm.push({ id: `${e.type}/${e.id}`, name: name.trim(), center: e.center, holes: [], en: t['name:en'], ja: t['name:ja'], zh: t['name:zh'] })
   }
   const greens = []
   for (const e of osmHoles.elements) {
@@ -396,10 +397,19 @@ async function main() {
   const geo = []
   const layouts = []
   const osmUsed = new Set()
+  // 다른 언어 이름 (OpenStreetMap name:en · name:ja · name:zh). 없는 곳은 앱이 한글을 로마자로 바꿔 보여 줌
+  const names = []
+  const addNames = (n, o) => {
+    if (!o) return
+    const e = { n }
+    for (const k of ['en', 'ja', 'zh']) if (o[k] && /[A-Za-z\u3040-\u30ff\u4e00-\u9fff]/.test(o[k]) && !/[가-힣]/.test(o[k])) e[k] = o[k].trim()
+    if (Object.keys(e).length > 1) names.push(e)
+  }
   const baseLayoutByName = new Map(baseLayouts.map((l) => [l.n, l]))
   for (const course of courses) {
     const o = osmFor(course)
     if (o) osmUsed.add(o)
+    addNames(course.info.n, o)
     const point = course.point ?? o?.center
     if (!point) continue
     const entry = { n: course.info.n, la: round5(point.lat), lo: round5(point.lon) }
@@ -415,6 +425,7 @@ async function main() {
   for (const c of osm) {
     if (osmUsed.has(c) || listed.has(normalizeName(c.name))) continue
     listed.add(normalizeName(c.name))
+    addNames(c.name, c)
     const entry = { n: c.name, x: 1, la: round5(c.center.lat), lo: round5(c.center.lon) }
     if (c.subs.length) entry.s = c.subs.map((s) => ({ c: s.label, g: s.holes.map((h) => h.spot) }))
     geo.push(entry)
@@ -426,11 +437,11 @@ async function main() {
   if (moisRows.length === 0) {
     const prev = await loadPrevious()
     if (prev) {
-      const names = new Set(list.map((c) => normalizeName(c.n)))
+      const courseKeys = new Set(list.map((c) => normalizeName(c.n)))
       const geoNames = new Set(geo.map((g) => normalizeName(g.n)))
       const layoutNames = new Set(layouts.map((l) => normalizeName(l.n)))
       let addC = 0, addG = 0, addL = 0
-      for (const c of prev.courses ?? []) if (!names.has(normalizeName(c.n))) { names.add(normalizeName(c.n)); list.push(c); addC++ }
+      for (const c of prev.courses ?? []) if (!courseKeys.has(normalizeName(c.n))) { courseKeys.add(normalizeName(c.n)); list.push(c); addC++ }
       for (const g of prev.geo ?? []) {
         const k = normalizeName(g.n)
         if (geoNames.has(k)) {
@@ -441,6 +452,8 @@ async function main() {
         }
         geoNames.add(k); geo.push(g); addG++
       }
+      const nameKeys = new Set(names.map((x) => normalizeName(x.n)))
+      for (const x of prev.names ?? []) if (!nameKeys.has(normalizeName(x.n))) { nameKeys.add(normalizeName(x.n)); names.push(x) }
       for (const l of prev.layouts ?? []) if (!layoutNames.has(normalizeName(l.n))) { layoutNames.add(normalizeName(l.n)); layouts.push(l); addL++ }
       console.log(`지난 자료에서 이어 붙임: 골프장 ${addC} · 위치 ${addG} · 홀별 파 ${addL}`)
     }
@@ -451,12 +464,13 @@ async function main() {
   fs.writeFileSync(path.join(assets, 'golf_courses.json'), JSON.stringify(list))
   fs.writeFileSync(path.join(assets, 'golf_pars_osm.json'), JSON.stringify(layouts))
   fs.writeFileSync(path.join(assets, 'golf_geo_osm.json'), JSON.stringify(geo))
+  fs.writeFileSync(path.join(assets, 'golf_names_i18n.json'), JSON.stringify(names))
 
   const now = new Date()
   const kst = new Date(now.getTime() + 9 * 3600 * 1000)
   const version = Number(kst.toISOString().slice(0, 13).replace(/[-T]/g, '')) // YYYYMMDDHH (한국 시각)
   const moisUpdated = moisRows.map((r) => r.updated).sort().at(-1) ?? ''
-  const payload = { v: SCHEMA_VERSION, version, courses: list, layouts, geo }
+  const payload = { v: SCHEMA_VERSION, version, courses: list, layouts, geo, names }
   const gz = zlib.gzipSync(Buffer.from(JSON.stringify(payload)), { level: 9 })
   fs.mkdirSync(distDir, { recursive: true })
   fs.writeFileSync(path.join(distDir, 'courses.json.gz'), gz)
@@ -469,6 +483,7 @@ async function main() {
     locatedCount: geo.filter((g) => !g.x).length,
     holeMapCount: geo.filter((g) => g.s).length,
     layoutCount: layouts.length,
+    nameCount: names.length,
     file: { path: 'courses.json.gz', size: gz.length, sha256: crypto.createHash('sha256').update(gz).digest('hex') },
     attribution:
       '행정안전부 「생활_골프장 조회서비스」 · 문화체육관광부 「전국 골프장 현황」(공공데이터포털) · 골프장 위치·홀 정보 © OpenStreetMap 기여자 (ODbL)',
